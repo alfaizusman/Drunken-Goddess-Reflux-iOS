@@ -1,0 +1,11 @@
+.DS_Store
+Binaries/
+Build/AndroidApp/
+Build/Mac/
+Build/RefluxLibs/
+Build/RefluxLibsMac/
+DerivedDataCache/
+Intermediate/
+Saved/
+*.xcworkspace
+*.dgt.tmp

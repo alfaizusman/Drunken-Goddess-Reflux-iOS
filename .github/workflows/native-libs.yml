@@ -1,0 +1,29 @@
+# Builds the importer's picture encoder for Windows (reflux_astc.dll: ARM's astc-encoder, Apache-2.0, from native/),
+# which tools/release_importer.sh puts into the importer's zip. Run by hand, or when native/ changes.
+name: native-libs
+on:
+  workflow_dispatch:
+  push:
+    paths: [ "native/**", ".github/workflows/native-libs.yml" ]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      # actions/checkout can't fetch this repository's SHA-256 commits; a plain clone can
+      - name: Get the source
+        shell: cmd
+        run: git clone --depth 1 --branch ${{ github.ref_name }} https://github.com/${{ github.repository }}.git src || exit /b 1
+      - name: Build reflux_astc.dll (MSVC, x64, SSE4.1)
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cd src\native
+          cl /nologo /O2 /EHsc /std:c++17 /LD /MT /DNDEBUG /DASTCENC_SSE=41 /DASTCENC_POPCNT=1 /DASTCENC_AVX=0 /DASTCENC_F16C=0 /DASTCENC_NEON=0 /DASTCENC_SVE=0 reflux_astc.cpp astcenc\Source\astcenc_*.cpp /Fe:reflux_astc.dll || exit /b 1
+          dumpbin /exports reflux_astc.dll | findstr reflux_astc_encode || exit /b 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reflux_astc-windows-x64
+          path: src/native/reflux_astc.dll

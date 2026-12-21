@@ -1,0 +1,1 @@
+{"name": "DG_Movie", "path": "", "parent": "UserWidget", "tree": {"n": "Root", "c": "CanvasPanel", "p": {}, "ch": [{"n": "Image", "c": "Image", "p": {"Visibility": 3}, "slot": {"LayoutData": {"Offsets": {"Left": 0, "Top": 0, "Right": 0, "Bottom": 0}, "Anchors": {"Minimum": {"X": 0, "Y": 0}, "Maximum": {"X": 1, "Y": 1}}}, "t": "CanvasPanelSlot"}}]}, "anims": [], "defaults": {}}

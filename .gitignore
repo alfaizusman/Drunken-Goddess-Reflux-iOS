@@ -1,0 +1,25 @@
+bin/
+obj/
+*.usmap
+.DS_Store
+# never commit packs or anything taken from a game
+Pack/
+*.dgt
+*.binka
+*.glb
+*.mp4
+dist/
+tools/bin/
+# the Unreal project: its own index and pictures are ours, what it builds is not kept
+!Player/Content/Pack/
+!Player/Content/Ours/**/*.dgt
+Player/Build/Android_ASTC/
+__pycache__/
+Player/Config/UserEngine.ini
+Player/Build/IOS/
+Player/Build/Public/
+Player/Build/Private/
+*.ipa
+
+# The game's own art for private builds (icon, launcher background): never in the repo
+Player/Private/

@@ -1,0 +1,5 @@
+Reflux iOS
+Based on Reflux Player (https://github.com/Hector6729/reflux-player), Apache License 2.0.
+This repository keeps Reflux Player's history up to upstream commit 352f361 (version 0.2.6) and changes it to add an iOS build.
+Files changed after that commit are listed in this repository's git history.
+Third-party software is listed in THIRD_PARTY_NOTICES.md.

@@ -1,0 +1,6 @@
+{
+  "_": "Project table (not from the game): the meshes a soul can hide in that get the blue aura, in the order the points were first drawn; the seed and number of points the old Tools/62_aura_points.py used. Asset names only.",
+  "meshes": ["SM_Gramophone01", "SM_Chest1_A", "SM_OvalMirrorFrame01", "SM_Picture08", "SM_Picture01", "SM_GothicKnight01", "SM_CenterBottle01", "SM_Mirror01"],
+  "seed": 7,
+  "points": 600
+}

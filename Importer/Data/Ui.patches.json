@@ -1,0 +1,9 @@
+{
+  "_note": "This project's own changes to converted UI layouts. Paths are object keys and list indexes, separated by '/'.",
+  "patches": [
+    { "file": "UI/WB_ComicEvent.json", "op": "insert", "path": "tree/ch", "at": 5, "why": "a picture laid over the comic, which the event scripts fill",
+      "value": { "n": "OverlayImage", "c": "Image", "p": { "Visibility": 1 }, "slot": { "LayoutData": { "Offsets": { "Left": 0, "Top": 0, "Right": 100, "Bottom": 100 }, "Anchors": { "Minimum": [0.5, 0.5], "Maximum": [0.5, 0.5] }, "Alignment": [0.5, 0.5] }, "t": "CanvasPanelSlot" } } },
+    { "file": "UI/WB_Common_SkipButton.json", "op": "set", "path": "tree/ch/0/ch/0/p/Text", "why": "the label from the UI string table, so it follows the language",
+      "value": { "table": "DA_LocalizeTextData_UI", "key": "SYS_05BTN_EVT_000" } }
+  ]
+}

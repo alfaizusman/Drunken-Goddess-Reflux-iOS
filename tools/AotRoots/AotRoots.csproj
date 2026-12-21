@@ -1,0 +1,6 @@
+<!-- Build tool for native (NativeAOT) builds of the importer: writes AotRoots.g.cs (see Program.cs). Not shipped. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>disable</Nullable></PropertyGroup>
+  <!-- the same CUE4Parse as the importer: its generic methods are what the roots keep -->
+  <ItemGroup><PackageReference Include="CUE4Parse" Version="1.2.2.202612" /></ItemGroup>
+</Project>

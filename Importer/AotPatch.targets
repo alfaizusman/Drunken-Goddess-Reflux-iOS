@@ -1,0 +1,33 @@
+<!-- Native (NativeAOT) builds only: before the native compiler reads the program's files, AotPatch rewrites the delegates
+     .NET 10's native compiler can't resolve (see ../tools/AotPatch/Program.cs). Normal builds are not affected. -->
+<Project>
+  <!-- Native builds only: the list of generic methods to compile in advance (../tools/AotRoots), made before compiling -->
+  <Target Name="RefluxAotRoots" BeforeTargets="CoreCompile" Condition="'$(PublishAot)' == 'true'" Inputs="$(MSBuildThisFileDirectory)../tools/AotRoots/Program.cs;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)AotRoots.g.cs">
+    <Exec Command="dotnet build &quot;$(MSBuildThisFileDirectory)../tools/AotRoots/AotRoots.csproj&quot; -c Release -o &quot;$(MSBuildThisFileDirectory)../tools/bin/AotRoots&quot; -nologo -v q" />
+    <Exec Command="dotnet &quot;$(MSBuildThisFileDirectory)../tools/bin/AotRoots/AotRoots.dll&quot; &quot;$(IntermediateOutputPath)AotRoots.g.cs&quot;" />
+  </Target>
+  <Target Name="RefluxAotRootsCompile" BeforeTargets="CoreCompile" AfterTargets="RefluxAotRoots" Condition="'$(PublishAot)' == 'true'">
+    <ItemGroup><Compile Include="$(IntermediateOutputPath)AotRoots.g.cs" /></ItemGroup>
+  </Target>
+  <Target Name="RefluxAotPatch" AfterTargets="ComputeIlcCompileInputs" BeforeTargets="WriteIlcRspFileForCompilation" Condition="'$(PublishAot)' == 'true'">
+    <PropertyGroup>
+      <_RxTool>$(MSBuildThisFileDirectory)../tools/bin/AotPatch/AotPatch.dll</_RxTool>
+      <_RxDir>$(IntermediateOutputPath)aotpatch/</_RxDir>
+    </PropertyGroup>
+    <Exec Command="dotnet build &quot;$(MSBuildThisFileDirectory)../tools/AotPatch/AotPatch.csproj&quot; -c Release -o &quot;$(MSBuildThisFileDirectory)../tools/bin/AotPatch&quot; -nologo -v q" />
+    <MakeDir Directories="$(_RxDir)" />
+    <ItemGroup>
+      <_RxRef Include="@(IlcReference)" Exclude="@(DefaultFrameworkAssemblies)" />
+      <_RxIn Include="@(IlcCompileInput)" />
+      <_RxAll Include="@(_RxRef);@(_RxIn)" />
+      <_RxSearch Include="@(IlcReference->'%(RootDir)%(Directory)'->Distinct())" />
+    </ItemGroup>
+    <Exec Command="dotnet &quot;$(_RxTool)&quot; &quot;%(_RxAll.FullPath)&quot; &quot;$(_RxDir)%(_RxAll.Filename)%(_RxAll.Extension)&quot; @(_RxSearch->'&quot;%(Identity).&quot;', ' ')" />
+    <ItemGroup>
+      <IlcReference Remove="@(_RxRef)" />
+      <IlcReference Include="@(_RxRef->'$(_RxDir)%(Filename)%(Extension)')" />
+      <IlcCompileInput Remove="@(_RxIn)" />
+      <IlcCompileInput Include="@(_RxIn->'$(_RxDir)%(Filename)%(Extension)')" />
+    </ItemGroup>
+  </Target>
+</Project>

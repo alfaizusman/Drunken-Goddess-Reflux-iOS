@@ -1,0 +1,10 @@
+{
+  "_": "Project table (not from the game) for the famanim converter: which data assets, which chooser table, the names the app uses for some moments, and small tweaks of this project.",
+  "dataAssetPrefix": "DA_FamAnim_",
+  "chooser": "CT_MovieSource_Fam_V3",
+  "moments": { "FinalCheers": "Cheers.Final", "FinalDrink": "Drink.Final", "FinalResult": "Result.Final" },
+  "copies": { "Win": "Win.A" },
+  "offsetTweak": { "_": "she sits a little lower while puking than the original's offset, so that nothing below the picture's edge shows", "movieContains": "PUKE_A_0", "from": [0, 0, 5], "to": [0, 0, -1] },
+  "bringToFrontDefault": 0.6,
+  "filmHold": { "_": "films step: the drawn films whose name contains this hold their last picture this many frames longer (the app ends them 130 ms early, so that no earlier picture stays on screen)", "nameContains": "PUKE", "frames": 6 }
+}

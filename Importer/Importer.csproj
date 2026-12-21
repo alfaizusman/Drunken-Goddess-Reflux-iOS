@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>0.2.6</Version>
+    <!-- the repository uses SHA-256 commits, which source linking cannot read -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <AssemblyName>RefluxImporter</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="CUE4Parse" Version="1.2.2.202612" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Data\*.project.json;Data\*.patches.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="recipes.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- the same files built in, for the Android app (see Res.cs) -->
+    <EmbeddedResource Include="Data\*.project.json;Data\*.patches.json" LogicalName="Data/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="recipes.json" LogicalName="recipes.json" />
+  </ItemGroup>
+  <!-- native builds: generic methods to compile in advance (AotRoots.g.cs, made by ../tools/AotRoots during the build) -->
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'"><DefineConstants>$(DefineConstants);AOT_ROOTS</DefineConstants></PropertyGroup>
+  <!-- the Android library (NativeLib=Shared): no command line -->
+  <PropertyGroup Condition="'$(NativeLib)' != ''"><OutputType>Library</OutputType></PropertyGroup>
+  <ItemGroup Condition="'$(NativeLib)' != ''"><Compile Remove="Program.cs" /></ItemGroup>
+  <Import Project="AotPatch.targets" />
+</Project>

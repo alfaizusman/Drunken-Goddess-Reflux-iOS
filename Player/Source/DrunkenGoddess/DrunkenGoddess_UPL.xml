@@ -1,0 +1,264 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Reflux Player for Android: making the pack on the phone. Puts the importer's libraries into the APK and adds Android's
+     file and folder picker for the game (see DGImportHere.cpp). -->
+<root xmlns:android="http://schemas.android.com/apk/res/android">
+  <init>
+    <setBool result="bArm64" value="false"/>
+    <isArch arch="arm64-v8a"><setBool result="bArm64" value="true"/></isArch>
+  </init>
+
+  <!-- built by reflux-player/tools/build_android.sh into Build/RefluxLibs (only the public app needs them) -->
+  <resourceCopies>
+    <if condition="bArm64">
+      <true>
+        <copyFile src="$S(AbsPluginDir)/../../Build/RefluxLibs/libRefluxImporter.so" dst="$S(BuildDir)/libs/$S(Architecture)/libRefluxImporter.so"/>
+        <copyFile src="$S(AbsPluginDir)/../../Build/RefluxLibs/libreflux_astc.so" dst="$S(BuildDir)/libs/$S(Architecture)/libreflux_astc.so"/>
+        <copyFile src="$S(AbsPluginDir)/../../Build/RefluxLibs/libreflux_video.so" dst="$S(BuildDir)/libs/$S(Architecture)/libreflux_video.so"/>
+      </true>
+    </if>
+  </resourceCopies>
+
+  <buildGradleAdditions>
+    <insert>
+// Femme's films on phones that don't use Electra.AndroidUseGpuOutputPath (Mali, PowerVR): the decoder puts its pictures on a SurfaceTexture, which keeps only
+// the newest, and the render thread fetches them later. A film's first pictures came out as later ones, so "Suggest Yes" (8 pictures) lost a pose (issue #8).
+// The first pictures of every film now wait until the one before was fetched. Changes the copied Java files, never the engine's own.
+tasks.matching { it.name == 'preBuild' }.configureEach { doFirst {
+	def dir = project.file('src/main/java/com/epicgames/unreal')
+	def patch = { String name, List edits -&gt;
+		def f = new File(dir, name); if (!f.exists()) return
+		String s = f.getText('UTF-8'); if (s.contains('refluxGate')) return
+		edits.each { e -&gt; if (s.split(java.util.regex.Pattern.quote(e[0]), -1).length != 2) throw new GradleException("Reflux film fix: '" + e[0] + "' is not once in " + name); s = s.replace(e[0], e[1]) }
+		f.write(s, 'UTF-8'); println 'Reflux film fix: changed ' + name
+	}
+	patch('ElectraTextureSample.java', [
+		['	private FBitmapRenderer BitmapRenderer = null;', """	private static final java.util.WeakHashMap&lt;android.view.Surface, int[]&gt; refluxGates = new java.util.WeakHashMap&lt;android.view.Surface, int[]&gt;(); // pictures delivered, 1 = not fetched yet
+	public static void refluxGateAdd(android.view.Surface s) { synchronized (refluxGates) { refluxGates.put(s, new int[2]); } }
+	public static void refluxGateStart(android.view.Surface s) { synchronized (refluxGates) { int[] g = s == null ? null : refluxGates.get(s); if (g != null) { g[0] = g[1] = 0; refluxGates.notifyAll(); } } }
+	public static void refluxGateFetched(android.view.Surface s) { synchronized (refluxGates) { int[] g = s == null ? null : refluxGates.get(s); if (g != null) { g[1] = 0; refluxGates.notifyAll(); } } }
+	/** Before a picture goes to the surface: the first six of a film wait for the one before, .4 s at most. */
+	public static void refluxGateWait(android.view.Surface s)
+	{
+		synchronized (refluxGates)
+		{
+			int[] g = s == null ? null : refluxGates.get(s); if (g == null || g[0] &gt;= 6) return;
+			long end = android.os.SystemClock.uptimeMillis() + 400;
+			while (g[1] != 0)
+			{
+				long left = end - android.os.SystemClock.uptimeMillis(); if (left &lt;= 0) { g[0] = 6; return; }
+				try { refluxGates.wait(left); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+			}
+			++g[0]; g[1] = 1;
+		}
+	}
+
+	private FBitmapRenderer BitmapRenderer = null;"""],
+		['mSurface = new android.view.Surface(mSurfaceTexture);', 'mSurface = new android.view.Surface(mSurfaceTexture); refluxGateAdd(mSurface);'],
+		['mSurfaceTexture.updateTexImage();', 'mSurfaceTexture.updateTexImage(); refluxGateFetched(mSurface);']])
+	patch('ElectraDecoderVideoH264.java', [
+		['	private boolean bDecoderHasSurface;', '	private boolean bDecoderHasSurface; private android.view.Surface refluxSurface = null; // refluxGate'],
+		['DecoderHandle.setOutputSurface(NewVideoCodecSurface);', 'DecoderHandle.setOutputSurface(NewVideoCodecSurface); refluxSurface = NewVideoCodecSurface;'],
+		['bDecoderHasSurface = (OutputSurface != null);', 'bDecoderHasSurface = (OutputSurface != null); refluxSurface = OutputSurface; ElectraTextureSample.refluxGateStart(refluxSurface);'],
+		['DecoderHandle.flush();', 'DecoderHandle.flush(); ElectraTextureSample.refluxGateStart(refluxSurface);'],
+		['DecoderHandle.releaseOutputBuffer(InOutputBufferIndex, bDoRender);', 'if (bDoRender) ElectraTextureSample.refluxGateWait(refluxSurface); DecoderHandle.releaseOutputBuffer(InOutputBufferIndex, bDoRender);']])
+} }
+    </insert>
+  </buildGradleAdditions>
+
+  <gameActivityImportAdditions>
+    <insert>
+import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
+import android.database.Cursor;
+    </insert>
+  </gameActivityImportAdditions>
+
+  <gameActivityClassAdditions>
+    <insert>
+	// ---- Reflux Player: choosing the game for making the pack on the phone (DGImportHere.cpp asks and polls)
+	private static final int REFLUX_PICK_FOLDER = 7311, REFLUX_PICK_ZIP = 7312;
+	private volatile String refluxPicked = "";   // "?" while choosing or looking; "" cancelled; "!reason"; "zip\nfd:N"; "dir\nPaks folder\nexe"
+	private final java.util.ArrayList&lt;ParcelFileDescriptor&gt; refluxFds = new java.util.ArrayList&lt;ParcelFileDescriptor&gt;();
+
+	public void AndroidThunkJava_RefluxPick(final boolean zip)
+	{
+		refluxPicked = "?";
+		runOnUiThread(new Runnable() { public void run() {
+			try
+			{
+				Intent i;
+				if (zip) { i = new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("*/*"); }
+				else i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+				startActivityForResult(i, zip ? REFLUX_PICK_ZIP : REFLUX_PICK_FOLDER);
+			}
+			catch (Exception e) { refluxPicked = "!This phone has no file picker: " + e.getMessage(); }
+		}});
+	}
+	public String AndroidThunkJava_RefluxPicked() { return refluxPicked; }
+	/** Closes the files the importer read and removes the links to them. */
+	public void AndroidThunkJava_RefluxRelease()
+	{
+		synchronized (refluxFds) { for (ParcelFileDescriptor p : refluxFds) try { p.close(); } catch (Exception e) {} refluxFds.clear(); }
+		refluxDelete(new File(getCacheDir(), "reflux-game"));
+	}
+	private static void refluxDelete(File f) { File[] l = f.listFiles(); if (l != null) for (File c : l) refluxDelete(c); f.delete(); }
+
+	private void refluxResult(int requestCode, int resultCode, Intent data)
+	{
+		final android.net.Uri u = resultCode == RESULT_OK &amp;&amp; data != null ? data.getData() : null;
+		if (u == null) { refluxPicked = ""; return; }
+		final boolean zip = requestCode == REFLUX_PICK_ZIP;
+		new Thread(new Runnable() { public void run() {
+			try { refluxPicked = zip ? refluxZip(u) : refluxFolder(u); }
+			catch (Exception e) { refluxPicked = "!Couldn't read that: " + e.getMessage(); }
+		}}).start();
+	}
+	private ParcelFileDescriptor refluxOpen(android.net.Uri u) throws Exception
+	{
+		ParcelFileDescriptor p = getContentResolver().openFileDescriptor(u, "r");
+		synchronized (refluxFds) { refluxFds.add(p); }
+		return p;
+	}
+	private String refluxZip(android.net.Uri u) throws Exception { return "zip\nfd:" + refluxOpen(u).getFd(); }
+
+	/** Finds the game's Paks folder and program in the chosen folder (it, a folder inside it, or the folder above). */
+	private String refluxFolder(android.net.Uri tree) throws Exception
+	{
+		String paks = null, exe = null; java.util.ArrayList&lt;String[]&gt; paksFiles = new java.util.ArrayList&lt;String[]&gt;();
+		java.util.ArrayDeque&lt;String[]&gt; todo = new java.util.ArrayDeque&lt;String[]&gt;(); // document id, path inside, depth
+		todo.add(new String[] { DocumentsContract.getTreeDocumentId(tree), "", "0" }); int seen = 0;
+		while (!todo.isEmpty() &amp;&amp; seen++ &lt; 4000)
+		{
+			String[] d = todo.poll(); int depth = Integer.parseInt(d[2]);
+			Cursor c = getContentResolver().query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, d[0]),
+				new String[] { DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE }, null, null, null);
+			if (c == null) continue;
+			try
+			{
+				boolean inPaks = d[1].endsWith("/Content/Paks") &amp;&amp; paks == null;
+				java.util.ArrayList&lt;String[]&gt; here = new java.util.ArrayList&lt;String[]&gt;(); boolean anyPak = false;
+				while (c.moveToNext())
+				{
+					String id = c.getString(0), name = c.getString(1), mime = c.getString(2), path = d[1] + "/" + name;
+					if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) { if (depth &lt; 6) todo.add(new String[] { id, path, "" + (depth + 1) }); }
+					else if (inPaks) { here.add(new String[] { id, name }); if (name.toLowerCase().endsWith(".pak")) anyPak = true; }
+					else if (exe == null &amp;&amp; name.endsWith("-Win64-Shipping.exe") &amp;&amp; d[1].endsWith("/Binaries/Win64")) exe = id;
+				}
+				if (inPaks &amp;&amp; anyPak) { paks = d[1]; paksFiles = here; }
+			}
+			finally { c.close(); }
+			if (paks != null &amp;&amp; exe != null) break;
+		}
+		if (paks == null) return "!That folder doesn't hold the game: no Content/Paks folder with the game's data in it. Choose the folder the game is in.";
+		if (exe == null) return "!The game's program (the file ending in -Win64-Shipping.exe) isn't in that folder. Copy the whole game folder to this phone.";
+		// the importer reads them as files: links to the opened files, or copies where the storage can't be read that way
+		File dir = new File(getCacheDir(), "reflux-game"); refluxDelete(dir); new File(dir, "Paks").mkdirs();
+		for (String[] f : paksFiles) refluxLink(DocumentsContract.buildDocumentUriUsingTree(tree, f[0]), new File(dir, "Paks/" + f[1]));
+		refluxLink(DocumentsContract.buildDocumentUriUsingTree(tree, exe), new File(dir, "game.exe"));
+		return "dir\n" + new File(dir, "Paks").getAbsolutePath() + "\n" + new File(dir, "game.exe").getAbsolutePath();
+	}
+	private void refluxLink(android.net.Uri u, File to) throws Exception
+	{
+		ParcelFileDescriptor p = refluxOpen(u); String fd = "/proc/self/fd/" + p.getFd();
+		try { new java.io.FileInputStream(fd).close(); android.system.Os.symlink(fd, to.getAbsolutePath()); return; }
+		catch (Exception e) { }
+		java.io.InputStream in = new java.io.FileInputStream(p.getFileDescriptor()); java.io.OutputStream out = new java.io.FileOutputStream(to);
+		try { byte[] b = new byte[1 &lt;&lt; 20]; int n; while ((n = in.read(b)) &gt; 0) out.write(b, 0, n); }
+		finally { out.close(); }
+	}
+    </insert>
+  </gameActivityClassAdditions>
+
+  <!-- After a crash, the next start saves what Android and the app's own notes (DGCrumb.cpp) say about it as one text file in Downloads, for players to send.
+       Nothing is written after a normal end, and nothing leaves the phone by itself. Everything here is caught: the report must never be what stops the app. -->
+  <gameApplicationClassAdditions>
+    <insert><![CDATA[
+	/** The app's own notes of this run (DGCrumb.cpp adds to the same file); those of the run before are kept for the crash report. */
+	private void refluxNotesStart()
+	{
+		java.io.File now = new java.io.File(getFilesDir(), "reflux_notes.txt"), last = new java.io.File(getFilesDir(), "reflux_notes.last.txt");
+		last.delete(); now.renameTo(last); try { android.system.Os.setenv("REFLUX_NOTES", now.getPath(), true); } catch (Throwable e) { android.util.Log.w("Reflux", "no notes file: " + e); }
+	}
+	private static String refluxReason(int r)
+	{
+		switch (r)
+		{
+			case 1: return "closed itself"; case 2: return "stopped by a signal"; case 3: return "Android needed the memory"; case 4: return "crash (Java)"; case 5: return "crash (program or driver)";
+			case 6: return "did not answer"; case 7: return "could not start"; case 8: return "permission changed"; case 9: return "used too much"; case 10: return "closed by the player"; case 11: return "stopped by the player"; default: return "other";
+		}
+	}
+	private static String refluxRead(java.io.InputStream in, int most) throws java.io.IOException
+	{
+		java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(); byte[] b = new byte[8192]; int n;
+		try { while (o.size() < most && (n = in.read(b)) > 0) o.write(b, 0, n); } finally { in.close(); }
+		return o.toString("ISO-8859-1");
+	}
+	private void refluxReport() throws Exception
+	{
+		final android.content.SharedPreferences keep = getSharedPreferences("reflux_report", 0); final long last = keep.getLong("last", 0);
+		boolean bad = false; long newest = last; StringBuilder s = new StringBuilder(), trace = new StringBuilder();
+		if (android.os.Build.VERSION.SDK_INT >= 30)
+		{
+			android.app.ActivityManager am = (android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);
+			for (android.app.ApplicationExitInfo e : am.getHistoricalProcessExitReasons(getPackageName(), 0, 8))
+			{
+				if (!getPackageName().equals(e.getProcessName())) continue; // the shader helpers
+				int r = e.getReason(); boolean isNew = e.getTimestamp() > last; newest = Math.max(newest, e.getTimestamp());
+				s.append(new java.util.Date(e.getTimestamp())).append(": ").append(refluxReason(r)).append(" (").append(r).append(", status ").append(e.getStatus()).append(", importance ").append(e.getImportance())
+					.append("), memory ").append(e.getPss() / 1024).append(" MB pss, ").append(e.getRss() / 1024).append(" MB rss. ").append(e.getDescription()).append("\n");
+				if (!isNew || !(r >= 2 && r <= 7 || r == 9) || e.getImportance() > 200) continue; // 200: it was on the screen
+				if (!bad) try
+				{
+					java.io.InputStream in = e.getTraceInputStream();
+					if (in != null) { String t = refluxRead(in, 400000); trace.append(r == 5 ? t.replaceAll("[^\\x20-\\x7e]+", "\n").replaceAll("(?m)^.{0,5}\n", "") : t); }
+				} catch (Throwable x) { trace.append(x.toString()); }
+				bad = true;
+			}
+		}
+		// the app's own lines in Android's log, also those of the start before
+		String notes; try { notes = refluxRead(new java.io.FileInputStream(new java.io.File(getFilesDir(), "reflux_notes.last.txt")), 2000000); if (notes.length() > 60000) notes = notes.substring(0, 8000) + "\n[...]\n" + notes.substring(notes.length() - 50000); } catch (Throwable x) { notes = "none: " + x + "\n"; }
+		StringBuilder log = new StringBuilder(); String me = " " + android.os.Process.myPid() + " "; java.util.ArrayList<String> lines = new java.util.ArrayList<String>();
+		try
+		{
+			java.lang.Process p = Runtime.getRuntime().exec(new String[] { "logcat", "-d", "-v", "threadtime", "-t", "6000" });
+			java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream())); String l;
+			while ((l = in.readLine()) != null) if (!l.contains(me)) { lines.add(l); if (android.os.Build.VERSION.SDK_INT < 30 && l.contains("Fatal signal")) bad = true; }
+			in.close();
+		} catch (Throwable x) { lines.add(x.toString()); }
+		for (int i = Math.max(0, lines.size() - 2500); i < lines.size(); ++i) log.append(lines.get(i)).append("\n");
+		if (newest > last) keep.edit().putLong("last", newest).apply();
+		if (!bad) return;
+
+		android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo(); ((android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(m);
+		StringBuilder o = new StringBuilder("Reflux Player crash report. It holds no names, accounts or files of yours, only what the app and Android noted about the crash.\n\n");
+		o.append("App: ").append(refluxVersion()).append("\nPhone: ").append(android.os.Build.MANUFACTURER).append(" ").append(android.os.Build.MODEL).append(", chip ").append(android.os.Build.HARDWARE).append(" / ").append(android.os.Build.BOARD)
+			.append("\nAndroid: ").append(android.os.Build.VERSION.RELEASE).append(" (").append(android.os.Build.DISPLAY).append(")\nMemory: ").append(m.totalMem >> 20).append(" MB, free now ").append(m.availMem >> 20).append(" MB, Android calls it short below ").append(m.threshold >> 20).append(" MB\n");
+		for (android.content.pm.FeatureInfo f : getPackageManager().getSystemAvailableFeatures()) if (f.name != null && f.name.startsWith("android.hardware.vulkan"))
+			o.append(f.name).append(": ").append(f.version >= 1 << 22 ? (f.version >> 22) + "." + (f.version >> 12 & 1023) + "." + (f.version & 4095) : "" + f.version).append("\n");
+		o.append("\n== How the last starts ended\n").append(s).append("\n== The app's notes of the run before\n").append(notes).append("\n== Android's log for the app\n").append(log).append("\n== The crash itself\n").append(trace);
+
+		android.content.ContentResolver c = getContentResolver(); String old = keep.getString("file", null);
+		if (old != null) try { c.delete(android.net.Uri.parse(old), null, null); } catch (Throwable x) { }
+		android.content.ContentValues v = new android.content.ContentValues(); v.put("_display_name", "RefluxPlayer-crash-report.txt"); v.put("mime_type", "text/plain"); v.put("relative_path", "Download/");
+		android.net.Uri u = c.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v); if (u == null) return;
+		java.io.OutputStream out = c.openOutputStream(u); try { out.write(o.toString().getBytes("UTF-8")); } finally { out.close(); }
+		keep.edit().putString("file", u.toString()).apply();
+		new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() { public void run() {
+			android.widget.Toast.makeText(GameApplication.this, "The last crash was saved: Downloads/RefluxPlayer-crash-report.txt", android.widget.Toast.LENGTH_LONG).show(); } });
+	}
+	private String refluxVersion() { try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return "?"; } }
+    ]]></insert>
+  </gameApplicationClassAdditions>
+  <gameApplicationOnCreateAdditions>
+    <insert>
+			refluxNotesStart();
+			new Thread(new Runnable() { public void run() { try { refluxReport(); } catch (Throwable e) { android.util.Log.w("Reflux", "no crash report: " + e); } } }).start();
+    </insert>
+  </gameApplicationOnCreateAdditions>
+
+  <gameActivityOnActivityResultAdditions>
+    <insert>
+		if (requestCode == REFLUX_PICK_FOLDER || requestCode == REFLUX_PICK_ZIP) refluxResult(requestCode, resultCode, data);
+    </insert>
+  </gameActivityOnActivityResultAdditions>
+</root>
